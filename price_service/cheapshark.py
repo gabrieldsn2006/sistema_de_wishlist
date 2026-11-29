@@ -1,12 +1,5 @@
 """Cliente da API externa CheapShark (https://apidocs.cheapshark.com/).
 
-TODO (equipe): implementar as funções marcadas com TODO. O resto do Serviço de Preços
-(main.py) já usa esta interface, então basta respeitar as assinaturas e os formatos
-de retorno descritos em cada função.
-
-Enquanto não estiver implementado, as funções lançam CheapSharkError: o serviço
-continua no ar, mas todo jogo aparece como "não encontrado" (found=false).
-
 Regras da CheapShark:
 - Grátis e sem chave, mas exige um User-Agent descritivo (com o genérico do
   requests ela responde erro). Use USER_AGENT abaixo.
@@ -16,6 +9,9 @@ Regras da CheapShark:
 """
 
 import os
+import re
+import time
+import unicodedata
 
 import requests
 
@@ -23,6 +19,10 @@ BASE_URL = "https://www.cheapshark.com/api/1.0"
 USER_AGENT = os.getenv("CHEAPSHARK_USER_AGENT", "WishlistAV3/1.0")
 TIMEOUT = 15
 BATCH_SIZE = 25  # máximo de ids por chamada em /games?ids=
+STORES_CACHE_TTL = 60 * 60 * 24  # 24 horas
+
+_stores_cache: dict[str, str] = {}
+_stores_loaded_at: float = 0.0
 
 
 class CheapSharkError(Exception):
@@ -33,63 +33,111 @@ class RateLimited(CheapSharkError):
     """A CheapShark respondeu 429 (excesso de requisições)."""
 
 
+def clear_stores_cache() -> None:
+    """Limpa o cache em memória de lojas (útil em testes)."""
+    global _stores_loaded_at
+    _stores_cache.clear()
+    _stores_loaded_at = 0.0
+
+
+def _normalize_title(text: str) -> str:
+    """Normaliza título para comparação ignorando acentos, pontuação e maiúsculas."""
+    normalized = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^a-z0-9]+", "", normalized.lower())
+
+
+def _get_json(path: str, params: dict | None = None):
+    """Executa GET na CheapShark e retorna o JSON decodificado."""
+    try:
+        response = requests.get(
+            f"{BASE_URL}{path}",
+            params=params,
+            headers={"User-Agent": USER_AGENT},
+            timeout=TIMEOUT,
+        )
+    except requests.RequestException as error:
+        raise CheapSharkError(f"Falha ao falar com a CheapShark: {error}") from error
+
+    if response.status_code == 429:
+        retry_after = response.headers.get("Retry-After")
+        suffix = f" (tente novamente em {retry_after}s)" if retry_after else ""
+        raise RateLimited(f"CheapShark limitou as requisições (429){suffix}")
+
+    if not response.ok:
+        raise CheapSharkError(f"CheapShark respondeu {response.status_code}: {response.text[:200]}")
+
+    try:
+        return response.json()
+    except ValueError as error:
+        raise CheapSharkError("Resposta JSON inválida da CheapShark") from error
+
+
 def search_game(title: str) -> dict | None:
-    """Procura um jogo pelo título. Devolve o melhor resultado ou None se não achar nada.
+    """Procura um jogo pelo título. Devolve o melhor resultado ou None se não achar nada."""
+    clean = title.strip()
+    if not clean:
+        return None
 
-    TODO: implementar com GET {BASE_URL}/games?title=<título>
-      - Dica: o parâmetro exact=1 só devolve títulos idênticos. Tente com ele primeiro
-        e, se vier vazio, busque sem ele (com limit=10) e prefira o resultado cujo
-        "external" for igual ao título, ignorando maiúsculas e pontuação.
-      - Precisa do header User-Agent e de timeout=TIMEOUT.
-      - 429 → raise RateLimited; outro erro de rede ou status → raise CheapSharkError.
+    items = _get_json("/games", params={"title": clean, "exact": 1, "limit": 10})
+    if not items:
+        items = _get_json("/games", params={"title": clean, "limit": 10})
 
-    Formato esperado de retorno (um item da lista que a CheapShark devolve):
-        {
-            "gameID": "206516",          # obrigatório: id do jogo na CheapShark
-            "steamAppID": "1174180",     # pode ser None
-            "external": "Red Dead Redemption 2",
-            "cheapest": "14.96",
-            ...
-        }
-    """
-    raise CheapSharkError("search_game ainda não implementado")
+    if not isinstance(items, list):
+        return None
+
+    valid_items = [item for item in items if isinstance(item, dict) and item.get("gameID")]
+    if not valid_items:
+        return None
+
+    target = _normalize_title(clean)
+    for item in valid_items:
+        if _normalize_title(item.get("external") or "") == target:
+            return item
+    return valid_items[0]
 
 
 def get_games(cheapshark_ids: list[str]) -> dict[str, dict]:
-    """Detalhes de vários jogos de uma vez. A chave do dicionário é o gameID da CheapShark.
+    """Detalhes de vários jogos de uma vez. A chave do dicionário é o gameID da CheapShark."""
+    unique_ids = list(dict.fromkeys(str(game_id) for game_id in cheapshark_ids if game_id))
+    if not unique_ids:
+        return {}
 
-    TODO: implementar com GET {BASE_URL}/games?ids=<id1>,<id2>,...
-      - A CheapShark aceita no máximo BATCH_SIZE (25) ids por chamada: divida a lista
-        em lotes e junte os resultados num dicionário só.
-      - Mesmas regras de User-Agent, timeout e erros de search_game.
+    result: dict[str, dict] = {}
+    for start in range(0, len(unique_ids), BATCH_SIZE):
+        chunk = unique_ids[start : start + BATCH_SIZE]
+        data = _get_json("/games", params={"ids": ",".join(chunk)})
+        # Quando nenhum ID do lote existe, a CheapShark retorna [] em vez de {}
+        if isinstance(data, dict):
+            for key, value in data.items():
+                if isinstance(value, dict):
+                    result[str(key)] = value
+    return result
 
-    Formato esperado de retorno:
-        {
-            "206516": {
-                "info": {"title": "Red Dead Redemption 2", "steamAppID": "1174180"},
-                "cheapestPriceEver": {"price": "12.00", "date": 1795280015},
-                "deals": [
-                    {"storeID": "23", "dealID": "HSOe...", "price": "14.96",
-                     "retailPrice": "59.99", "savings": "75.062510"},
-                    ...
-                ]
-            },
-            ...
-        }
-    """
-    raise CheapSharkError("get_games ainda não implementado")
+
+def _load_stores() -> None:
+    """Atualiza o cache de lojas em memória caso esteja vazio ou expirado."""
+    global _stores_loaded_at
+    if _stores_cache and (time.monotonic() - _stores_loaded_at) < STORES_CACHE_TTL:
+        return
+    try:
+        stores = _get_json("/stores")
+    except CheapSharkError:
+        return
+    if isinstance(stores, list):
+        _stores_cache.clear()
+        for store in stores:
+            if isinstance(store, dict) and store.get("storeID") and store.get("storeName"):
+                _stores_cache[str(store["storeID"])] = str(store["storeName"])
+        if _stores_cache:
+            _stores_loaded_at = time.monotonic()
 
 
 def store_name(store_id: str | None) -> str | None:
-    """Nome da loja a partir do id (ex.: "1" → "Steam").
-
-    TODO: buscar a lista em GET {BASE_URL}/stores (lista de {"storeID", "storeName", ...})
-    e guardar em cache na memória (por exemplo, por um dia), para não chamar a API
-    a cada resposta. Se a CheapShark falhar, não lance erro: devolva "Loja <id>".
-    """
+    """Nome da loja a partir do id (ex.: "1" → "Steam")."""
     if not store_id:
         return None
-    return f"Loja {store_id}"
+    _load_stores()
+    return _stores_cache.get(str(store_id), f"Loja {store_id}")
 
 
 # ---------- Funções que só tratam os dados (já prontas) ----------
