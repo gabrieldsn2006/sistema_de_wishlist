@@ -40,6 +40,10 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class LoginTicket(BaseModel):
+    ticket: str
+
+
 class RoleUpdate(BaseModel):
     role: Literal["admin", "user"]
 

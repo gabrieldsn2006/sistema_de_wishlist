@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Date, DateTime, ForeignKey, Integer, Numeric, String, UniqueConstraint
+from sqlalchemy import BigInteger, Column, Date, DateTime, ForeignKey, Integer, Numeric, String, UniqueConstraint
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
@@ -15,6 +15,7 @@ class User(Base):
     phone = Column(String(20))
     role = Column(String(20), nullable=False, default="user", server_default="user")  # "admin" ou "user"
     session_version = Column(Integer, nullable=False, default=0, server_default="0")
+    github_id = Column(BigInteger, unique=True)  # conta do GitHub vinculada (login com GitHub)
     created_at = Column(Date, default=func.current_date())
     last_update = Column(Date, default=func.current_date(), onupdate=func.current_date())
 

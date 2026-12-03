@@ -80,6 +80,32 @@ def read_session(request: Request, db: Session) -> tuple[models.User, str]:
     return user, data["stage"]
 
 
+# ---------- Ticket do login com GitHub ----------
+# O Streamlit guarda o cookie da API no servidor dele, não no navegador. Por isso, no
+# login com GitHub pelo frontend, a API devolve o navegador ao Streamlit com um ticket
+# curto e assinado, que o Streamlit troca pelo cookie de sessão (POST /auth/github/ticket).
+LOGIN_TICKET_MAX_AGE = 60  # segundos
+ticket_serializer = URLSafeTimedSerializer(SECRET_KEY, salt="github-login-ticket")
+
+
+def create_login_ticket(user: models.User) -> str:
+    return ticket_serializer.dumps({"uid": user.id, "sv": user.session_version})
+
+
+def read_login_ticket(db: Session, ticket: str) -> models.User:
+    """Valida o ticket e devolve o usuário. Lança 401 se for inválido ou tiver expirado."""
+    try:
+        data = ticket_serializer.loads(ticket, max_age=LOGIN_TICKET_MAX_AGE)
+    except SignatureExpired:
+        raise HTTPException(status_code=401, detail="Ticket de login expirado. Entre novamente.")
+    except BadSignature:
+        raise HTTPException(status_code=401, detail="Ticket de login inválido")
+    user = db.query(models.User).filter(models.User.id == data["uid"]).first()
+    if not user or user.session_version != data["sv"]:
+        raise HTTPException(status_code=401, detail="Ticket de login inválido")
+    return user
+
+
 def get_current_user(request: Request, db: Session = Depends(get_db)) -> models.User:
     """Dependência para rotas protegidas: exige sessão ativa."""
     user, stage = read_session(request, db)

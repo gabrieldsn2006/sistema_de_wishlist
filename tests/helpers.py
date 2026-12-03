@@ -17,6 +17,7 @@ _SHARED_MODULES = (
     "security",
     "signing",
     "price_client",
+    "github_oauth",
     "cheapshark",
     "notifier",
     "routers",

@@ -51,6 +51,7 @@ Arquitetura distribuída baseada em serviços: cada serviço tem código, deploy
 | **Serviço de Preços** ([`price_service/`](price_service/)) | Próprio | Monitora os preços na CheapShark, guarda o histórico e avisa a Wishlist API das quedas |
 | **Frontend** ([`frontend/`](frontend/)) | Próprio (cliente) | Interface em Streamlit; só conversa com a Wishlist API |
 | **CheapShark** ([apidocs.cheapshark.com](https://apidocs.cheapshark.com/)) | Externo | Preços de jogos de PC em várias lojas (Steam, GOG, Green Man Gaming...) |
+| **GitHub OAuth** ([docs](https://docs.github.com/pt/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps)) | Externo | Login com a conta do GitHub |
 | **GitHub Actions** ([`.github/workflows/check-prices.yml`](.github/workflows/check-prices.yml)) | Agendador | Dispara a verificação de preços a cada 6 horas |
 
 ### Integrações
@@ -61,6 +62,7 @@ Arquitetura distribuída baseada em serviços: cada serviço tem código, deploy
 | Serviço de Preços → Wishlist API | **Webhook** (orientado a eventos), assinado com HMAC | Avisar que um preço caiu |
 | Serviço de Preços → CheapShark | **REST/JSON** (API externa pública) | Buscar o jogo e os preços nas lojas |
 | GitHub Actions → Serviço de Preços | REST, assinado com HMAC | Disparar a verificação periódica (`POST /check`) |
+| Wishlist API → GitHub | **OAuth 2.0** (Authorization Code) | Login com a conta do GitHub |
 
 Por que essas escolhas (e não mensageria, por exemplo) está explicado no guia da equipe e resumido em [Decisões](#decisões).
 
@@ -97,6 +99,7 @@ Por que essas escolhas (e não mensageria, por exemplo) está explicado no guia 
 | Cliente HTTP | requests |
 | Hash de Senhas | pwdlib (Argon2) |
 | Sessão | Cookie assinado (itsdangerous) |
+| Login social | OAuth 2.0 do GitHub (fluxo Authorization Code) |
 | Autenticação entre serviços | HMAC-SHA256 (biblioteca padrão `hmac`) |
 | API externa | CheapShark |
 | Agendamento | GitHub Actions (workflow com `schedule`) |
@@ -145,6 +148,12 @@ INTERNAL_SECRET=chave_compartilhada_entre_os_servicos
 # Integração
 PRICE_SERVICE_URL=https://<nome-do-servico>.onrender.com
 PRICE_SERVICE_TIMEOUT=10   # opcional, em segundos
+
+# Login com GitHub (OAuth App, ver abaixo)
+GITHUB_CLIENT_ID=client_id_do_oauth_app
+GITHUB_CLIENT_SECRET=client_secret_do_oauth_app
+GITHUB_REDIRECT_URI=https://sistema-de-wishlist.onrender.com/auth/github/callback
+FRONTEND_URL=https://<nome-do-frontend>.onrender.com   # para onde o login com GitHub volta
 ```
 
 **Serviço de Preços**
@@ -178,6 +187,19 @@ Variáveis opcionais, para o ambiente local:
 COOKIE_SECURE=false            # permite o cookie de sessão em http://localhost
 DATABASE_URL=sqlite:///dev.db  # usa um SQLite local em vez do MySQL (vale para os dois serviços)
 ```
+
+### Login com GitHub (OAuth App)
+
+Em **github.com → Settings → Developer settings → OAuth Apps → New OAuth App**:
+
+| Campo | Valor |
+|---|---|
+| Homepage URL | URL do frontend |
+| Authorization callback URL | `https://sistema-de-wishlist.onrender.com/auth/github/callback` |
+
+Depois, copie o **Client ID** e gere um **Client secret** para `GITHUB_CLIENT_ID` e `GITHUB_CLIENT_SECRET` da Wishlist API. Para testar localmente, crie um segundo OAuth App com o callback `http://localhost:8000/auth/github/callback` (no `.env` local, `GITHUB_REDIRECT_URI` pode ficar vazio).
+
+Sem essas variáveis o resto da API funciona normalmente; só o botão **Entrar com GitHub** responde que o login com GitHub não está configurado.
 
 ### GitHub Actions
 
@@ -230,7 +252,7 @@ curl -X POST http://localhost:8001/check -H "X-Timestamp: $TS" -H "X-Signature: 
 Os dois serviços usam a mesma instância MySQL da Aiven, mas **bancos separados**: um serviço nunca lê as tabelas do outro.
 
 > **Migrações:** o SQLAlchemy cria as tabelas que não existem, mas não adiciona nem remove colunas de tabelas já criadas.
-> - Wishlist API: [`migrations/001_auth.sql`](migrations/001_auth.sql) e [`migrations/002_otp.sql`](migrations/002_otp.sql) (já rodadas na AV2). [`migrations/003_remove_otp.sql`](migrations/003_remove_otp.sql) remove as colunas do SMS (opcional). A tabela `alerts` é criada sozinha.
+> - Wishlist API: [`migrations/001_auth.sql`](migrations/001_auth.sql) e [`migrations/002_otp.sql`](migrations/002_otp.sql) (já rodadas na AV2). [`migrations/003_remove_otp.sql`](migrations/003_remove_otp.sql) remove as colunas do SMS (opcional). [`migrations/004_github_oauth.sql`](migrations/004_github_oauth.sql) cria a coluna `github_id` (obrigatória para o login com GitHub). A tabela `alerts` é criada sozinha.
 > - Serviço de Preços: rodar uma vez [`price_service/migrations.sql`](price_service/migrations.sql) (`CREATE DATABASE prices`). As tabelas são criadas sozinhas na primeira subida.
 
 ### Banco `wishlist` (Wishlist API)
@@ -246,6 +268,7 @@ Os dois serviços usam a mesma instância MySQL da Aiven, mas **bancos separados
 | phone | varchar, opcional (formato `+5582999999999`) |
 | role | varchar (`admin` ou `user`) |
 | session_version | int |
+| github_id | bigint, único, opcional (conta do GitHub vinculada) |
 | created_at | date |
 | last_update | date |
 
@@ -299,6 +322,8 @@ Os dois serviços usam a mesma instância MySQL da Aiven, mas **bancos separados
 
 Interface web em [`frontend/app.py`](frontend/app.py). Ela não acessa o banco: conversa com a Wishlist API por HTTP, como qualquer outro cliente, e guarda o cookie de sessão da API para cada pessoa conectada.
 
+A tela de entrada tem login com email e senha, cadastro e o botão **Entrar com GitHub**.
+
 | Papel | Telas |
 |---|---|
 | `user` | Catálogo (com botão para adicionar à wishlist), Minha wishlist (com o preço atual de cada jogo) e Alertas |
@@ -308,9 +333,9 @@ Interface web em [`frontend/app.py`](frontend/app.py). Ela não acessa o banco: 
 
 ## Autenticação
 
-A API não usa OAuth2 nem Bearer Token. Detalhes em [docs/autenticacao.md](docs/autenticacao.md).
+Detalhes em [docs/autenticacao.md](docs/autenticacao.md).
 
-- **Usuários:** email e senha (Argon2). A sessão fica num **cookie assinado**, sem estado guardado no servidor. O código por SMS da AV2 foi removido.
+- **Usuários:** email e senha (Argon2) **ou conta do GitHub** (OAuth 2.0, liberado pelo professor). Nos dois casos a sessão fica num **cookie assinado**, sem estado guardado no servidor. A API não usa Bearer Token. O código por SMS da AV2 foi removido.
 - **Entre serviços:** assinatura **HMAC-SHA256** em cada requisição, com uma chave compartilhada (`INTERNAL_SECRET`).
 
 ### Tipos de usuário
@@ -320,7 +345,7 @@ A API não usa OAuth2 nem Bearer Token. Detalhes em [docs/autenticacao.md](docs/
 | `admin` | Adicionar, editar e remover jogos do catálogo; listar usuários; alterar papéis |
 | `user` | Adicionar, listar e remover jogos da própria wishlist; ver e dispensar os próprios alertas |
 
-Todo cadastro cria um `user`. Um admin pode promover outros usuários pelo `PATCH /users/{id}/role`; o primeiro admin é criado direto no banco:
+Todo cadastro cria um `user`, inclusive o primeiro login com GitHub. Se o email verificado do GitHub já tiver conta, o GitHub é vinculado a ela (o papel e a senha continuam). Um admin pode promover outros usuários pelo `PATCH /users/{id}/role`; o primeiro admin é criado direto no banco:
 
 ```sql
 UPDATE users SET role = 'admin' WHERE email = 'admin@email.com';
@@ -340,6 +365,9 @@ Base: `https://sistema-de-wishlist.onrender.com`. A coluna **Acesso** indica que
 | GET | `/auth/me` | Dados do usuário logado | Logado |
 | POST | `/auth/logout` | Encerra a sessão neste navegador | Público |
 | POST | `/auth/logout-all` | Encerra a sessão em todos os dispositivos | Logado |
+| GET | `/auth/github/login` | Começa o login com GitHub (abrir no navegador). `?to=frontend` volta para o Streamlit | Público |
+| GET | `/auth/github/callback` | Volta do GitHub: confere o `state`, lê o perfil e faz o login | Público (chamada pelo GitHub) |
+| POST | `/auth/github/ticket` | Troca o ticket da volta do GitHub pelo cookie de sessão (usada pelo frontend) | Público |
 
 ### Usuários
 
@@ -450,6 +478,8 @@ Use qualquer cliente HTTP (Postman, Insomnia, Thunder Client, cURL etc.).
 ```
 *Retorno esperado: `200 OK` e o cookie de sessão, que libera as rotas protegidas.*
 
+*Login com GitHub:* abra `https://sistema-de-wishlist.onrender.com/auth/github/login` no navegador e autorize no GitHub. Ao voltar, o cookie de sessão fica no navegador e o Swagger (`/docs`) já usa ele.
+
 **3. Adicionando um Jogo — admin (`POST /games`)**
 
 ```json
@@ -516,5 +546,6 @@ Para os endpoints `GET` e `DELETE`, não é preciso corpo JSON; basta o ID na UR
 - **Dois serviços:** monitorar preços é uma responsabilidade diferente de cuidar de usuários e listas (agendamento, histórico, API externa). Separados, uma falha na CheapShark não derruba o login nem a wishlist.
 - **REST num sentido, webhook no outro:** a Wishlist precisa do preço na hora (síncrono). A queda de preço é um evento raro que nasce no Serviço de Preços, então ele avisa quando acontece, em vez de a Wishlist ficar perguntando (polling).
 - **Sem mensageria (RabbitMQ, Kafka):** seria mais um componente para hospedar, o Render free não roda processos em segundo plano e o volume é pequeno. O webhook com outbox, reenvio e idempotência já garante a entrega.
+- **Login com GitHub (OAuth 2.0):** a pessoa entra sem criar senha. O token do GitHub só é usado no servidor para ler o perfil e é descartado; depois, a sessão é o mesmo cookie assinado do login com senha.
 - **CheapShark:** grátis, sem chave, várias lojas, com preço atual, desconto e menor preço histórico. A API da Steam cobre só a Steam, a IsThereAnyDeal exige chave e a RAWG não tem preços. Limites aceitos: preços só em dólar e limite de requisições (por isso as consultas são em lote e só o Serviço de Preços fala com ela).
 - **GitHub Actions como agendador:** o Render free dorme e o cron do Render é pago; o Actions é grátis e fica no mesmo repositório.

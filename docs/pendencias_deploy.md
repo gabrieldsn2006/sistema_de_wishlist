@@ -1,6 +1,6 @@
 # Pendências de Deploy e Entrega — AV3
 
-A parte de código da AV3 está concluída na branch `main` (integração entre Wishlist API e Serviço de Preços, cliente CheapShark, HMAC-SHA256, Outbox/Webhook, Frontend Streamlit, 15 testes automatizados em `tests/` e relatório técnico em `docs/relatorio_arquitetura.md` / `.tex`).
+A parte de código da AV3 está concluída na branch `main` (integração entre Wishlist API e Serviço de Preços, cliente CheapShark, HMAC-SHA256, Outbox/Webhook, login com GitHub (OAuth 2.0), Frontend Streamlit, 23 testes automatizados em `tests/` e relatório técnico em `docs/relatorio_arquitetura.md` / `.tex`).
 
 Restam as etapas de infraestrutura, configuração na nuvem e conferência final abaixo.
 
@@ -12,6 +12,7 @@ Restam as etapas de infraestrutura, configuração na nuvem e conferência final
 
 - [ ] Entrar no painel da Aiven e ligar o serviço MySQL (**Power on**).
 - [ ] Executar [`price_service/migrations.sql`](../price_service/migrations.sql) para criar o banco separado do Serviço de Preços (`CREATE DATABASE IF NOT EXISTS prices;`).
+- [ ] Executar [`migrations/004_github_oauth.sql`](../migrations/004_github_oauth.sql) no banco `wishlist` (cria a coluna `github_id`, usada no login com GitHub).
 - [ ] *(Opcional)* Executar [`migrations/003_remove_otp.sql`](../migrations/003_remove_otp.sql) no banco `wishlist` para remover as colunas antigas de SMS (`otp_hash`, `otp_expires_at`, `otp_attempts`).
 
 ---
@@ -32,6 +33,7 @@ Restam as etapas de infraestrutura, configuração na nuvem e conferência final
 - [ ] Remover as variáveis antigas de SMS/Twilio (`SMS_*`, `TWILIO_*`).
 - [ ] Adicionar `INTERNAL_SECRET` (chave gerada acima).
 - [ ] Adicionar `PRICE_SERVICE_URL` com a URL do Serviço de Preços criado abaixo.
+- [ ] Adicionar as variáveis do login com GitHub (ver seção 4): `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_REDIRECT_URI=https://sistema-de-wishlist.onrender.com/auth/github/callback` e `FRONTEND_URL` (URL do frontend criado abaixo).
 - [ ] Confirmar que `https://sistema-de-wishlist.onrender.com/` responde `200 OK` após religar a Aiven.
 
 ### Serviço de Preços (criar novo Web Service)
@@ -57,7 +59,17 @@ Restam as etapas de infraestrutura, configuração na nuvem e conferência final
 
 ---
 
-## 4. GitHub Actions (`Verificar preços`)
+## 4. Login com GitHub (OAuth App)
+
+- [ ] Em **github.com → Settings → Developer settings → OAuth Apps → New OAuth App**, criar o app com:
+  - **Homepage URL:** URL do frontend no Render
+  - **Authorization callback URL:** `https://sistema-de-wishlist.onrender.com/auth/github/callback`
+- [ ] Copiar o **Client ID**, gerar um **Client secret** e colocar os dois na Wishlist API no Render (`GITHUB_CLIENT_ID` e `GITHUB_CLIENT_SECRET`).
+- [ ] Testar pelo frontend: **Entrar com GitHub** → autorizar → voltar logado.
+
+---
+
+## 5. GitHub Actions (`Verificar preços`)
 
 > As últimas execuções automáticas do workflow falharam porque os Secrets e o Serviço de Preços ainda não foram configurados.
 
@@ -69,9 +81,9 @@ Restam as etapas de infraestrutura, configuração na nuvem e conferência final
 
 ---
 
-## 5. Finalização e Entrega da AV3
+## 6. Finalização e Entrega da AV3
 
 - [ ] Atualizar no [`README.md`](../README.md) as URLs reais do Serviço de Preços e do Frontend no Render (substituindo os placeholders `https://<nome-do-servico>.onrender.com` e `https://<nome-do-frontend>.onrender.com`).
-- [ ] Testar o fluxo completo em produção pelo Frontend: criar/logar usuário → adicionar jogo à wishlist → visualizar preço da CheapShark → disparar workflow `Verificar preços`.
+- [ ] Testar o fluxo completo em produção pelo Frontend: criar/logar usuário (com senha e com GitHub) → adicionar jogo à wishlist → visualizar preço da CheapShark → disparar workflow `Verificar preços`.
 - [ ] Gerar o PDF final do relatório a partir de [`docs/relatorio_arquitetura.tex`](relatorio_arquitetura.tex) (4 páginas).
 - [ ] Alinhar um commit individual do **Lorenzo** na fase AV3 (ex.: atualização das URLs finais no `README.md` ou ajuste pós-deploy), já que o critério da disciplina considera commits individuais.
