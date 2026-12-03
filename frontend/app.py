@@ -1,7 +1,11 @@
+from datetime import date
 import os
 
 import requests
 import streamlit as st
+
+MIN_RELEASE_DATE = date(1950, 1, 1)
+MAX_RELEASE_DATE = date(2100, 12, 31)
 
 # Endereço da API. Em produção: https://sistema-de-wishlist.onrender.com
 API_URL = os.getenv("API_URL", "http://localhost:8000").rstrip("/")
@@ -243,7 +247,13 @@ def manage_games_page():
             title = st.text_input("Título")
             genre = st.text_input("Gênero")
             platform = st.text_input("Plataforma")
-            release = st.date_input("Lançamento", value=None, format="DD/MM/YYYY")
+            release = st.date_input(
+                "Lançamento",
+                value=None,
+                min_value=MIN_RELEASE_DATE,
+                max_value=MAX_RELEASE_DATE,
+                format="DD/MM/YYYY",
+            )
             if st.form_submit_button("Adicionar", type="primary"):
                 payload = {"title": title, "genre": genre or None, "platform": platform or None,
                            "release_date": release.isoformat() if release else None}
@@ -259,16 +269,33 @@ def manage_games_page():
     with st.expander("Editar ou remover jogo"):
         options = {game_label(g): g for g in games}
         game = options[st.selectbox("Jogo", options)]
+        current_release = date.fromisoformat(game["release_date"]) if game.get("release_date") else None
         with st.form(f"edit_game_{game['id']}"):
             title = st.text_input("Título", game["title"])
             genre = st.text_input("Gênero", game.get("genre") or "")
             platform = st.text_input("Plataforma", game.get("platform") or "")
+            release = st.date_input(
+                "Lançamento",
+                value=current_release,
+                min_value=MIN_RELEASE_DATE,
+                max_value=MAX_RELEASE_DATE,
+                format="DD/MM/YYYY",
+                key=f"edit_release_{game['id']}",
+            )
             col_save, col_delete = st.columns(2)
             save = col_save.form_submit_button("Salvar alterações", type="primary")
             delete = col_delete.form_submit_button("Remover do catálogo")
         if save:
-            response = call("PUT", f"/games/{game['id']}",
-                            json={"title": title, "genre": genre or None, "platform": platform or None})
+            response = call(
+                "PUT",
+                f"/games/{game['id']}",
+                json={
+                    "title": title,
+                    "genre": genre or None,
+                    "platform": platform or None,
+                    "release_date": release.isoformat() if release else None,
+                },
+            )
             if response.ok:
                 st.rerun()
             st.error(error_message(response))
