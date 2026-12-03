@@ -1,27 +1,30 @@
-# Relatório Técnico de Arquitetura e Integrações — Sistema de Wishlist de Jogos (AV3)
+# Relatório Técnico de Arquitetura e Decisões de Integração — AV3
 
-**Disciplina:** Técnicas de Integração de Sistemas (AV3)  
+**Instituição:** Universidade de Fortaleza (UNIFOR) — Projeto Final AV3  
+**Disciplina:** Técnicas de Integração de Sistemas  
 **Equipe:** Victor Lins Gurgel do Amaral · Lorenzo Barros Calheiros Pinheiro · Gabriel De Sousa Nobre  
-**Repositório:** `https://github.com/gabrieldsn2006/sistema_de_wishlist` (branch `main`, commit `5e1ab7a`)
+**Repositório:** `https://github.com/gabrieldsn2006/sistema_de_wishlist`
 
 ---
 
-## 1. Visão Geral da Arquitetura
+## 1. Visão Geral da Arquitetura e Funcionalidades
 
-O **Sistema de Wishlist de Jogos** evoluiu da AV2 (API REST monolítica com 2FA por SMS) para uma **arquitetura distribuída baseada em serviços** (AV3). O usuário cria sua lista de desejos, consulta o menor preço atual e histórico dos jogos (em dólar, USD) e recebe alertas automáticos quando algum preço cai.
+O **Sistema de Wishlist de Jogos** é uma aplicação distribuída voltada ao acompanhamento de preços de jogos digitais para PC. O sistema permite que usuários criem contas ou entrem com sua conta do GitHub, montem suas listas de desejos a partir de um catálogo gerenciado por administradores, consultem em tempo real o menor preço atual, loja, desconto, link da oferta e menor preço histórico (em dólar, USD), e recebam alertas automáticos sempre que um jogo da lista entra em promoção.
 
-A solução integra **dois sistemas de API próprios** — a **Wishlist API** (`src/`) e o **Serviço de Preços** (`price_service/`) — à API externa pública **CheapShark**, ao agendador **GitHub Actions** e ao frontend **Streamlit** (`frontend/`).
+Para atender aos requisitos de integração, segurança e implantação em nuvem, a solução combina **dois sistemas de API próprios** — a **Wishlist API** (`src/`) e o **Serviço de Preços** (`price_service/`) — integrados a **dois sistemas externos** (**CheapShark API** e **GitHub OAuth 2.0**), além do agendador **GitHub Actions** e da interface web em **Streamlit** (`frontend/`).
 
-| Sistema / Componente | Pasta | Papel na Arquitetura |
+| Sistema / Componente | Pasta / Origem | Papel e Funcionalidades |
 |---|---|---|
-| **Wishlist API** | [`src/`](../src/) | Usuários, sessão em cookie assinado, papéis (`admin`/`user`), catálogo, wishlists e alertas |
-| **Serviço de Preços** | [`price_service/`](../price_service/) | Rastreamento na CheapShark, histórico temporal, checagem em lote e envio de webhooks |
-| **Frontend Web** | [`frontend/`](../frontend/) | Interface em Streamlit; atua apenas como cliente HTTP da Wishlist API |
-| **CheapShark API** | Externa | Preços atuais, descontos e menor preço histórico em lojas de PC (USD) |
-| **GitHub Actions** | [`.github/workflows/check-prices.yml`](../.github/workflows/check-prices.yml) | Agendador externo que acorda os serviços e dispara `POST /check` a cada 6 horas |
+| **Wishlist API** | [`src/`](../src/) | Cadastro/login (senha e GitHub OAuth 2.0), sessão em cookie assinado, controle de acesso (`admin`/`user`), catálogo de jogos, wishlists e alertas |
+| **Serviço de Preços** | [`price_service/`](../price_service/) | Rastreamento na CheapShark, histórico temporal de preços, verificação em lote (`POST /check`) e entrega via *outbox*/webhook |
+| **Frontend Web** | [`frontend/`](../frontend/) | Interface em Streamlit por papel (`user`: catálogo, wishlist com preços e alertas; `admin`: gestão de catálogo e usuários) |
+| **CheapShark API** | Externa (REST pública) | Consulta de jogos, ofertas em múltiplas lojas de PC e menor preço histórico (USD) |
+| **GitHub OAuth 2.0** | Externa (OAuth 2.0) | Autenticação social via fluxo *Authorization Code*, fornecendo perfil e e-mail verificado do usuário |
+| **GitHub Actions** | [`.github/workflows/check-prices.yml`](../.github/workflows/check-prices.yml) | Agendador externo que desperta os serviços e dispara `POST /check` a cada 6 horas |
 
 ```mermaid
 flowchart TB
+    GHO["GitHub OAuth 2.0<br/>(Externa)"]
     FE["Frontend (Streamlit)<br/>frontend/app.py"]
     WA["Wishlist API (FastAPI)<br/>src/main.py"]
     PS["Serviço de Preços (FastAPI)<br/>price_service/main.py"]
@@ -30,6 +33,7 @@ flowchart TB
     CS["CheapShark API v1.0<br/>(Externa)"]
     GHA["GitHub Actions<br/>Cron 6h"]
 
+    GHO <-->|"OAuth 2.0 (Auth Code)"| WA
     FE -->|"REST/JSON + Cookie assinado"| WA
     WA -->|"REST/JSON + HMAC (/tracked, /prices)"| PS
     PS -->|"Webhook + HMAC (/webhooks/price-drop)"| WA
@@ -43,12 +47,12 @@ flowchart TB
 
 ## 2. Por que Dois Serviços (`Wishlist API` e `Serviço de Preços`)?
 
-Em vez de embutir o monitoramento de preços na API da AV2, a equipe separou o sistema em duas APIs independentes por motivos técnicos concretos verificados no código:
+Em vez de embutir coleta externa, histórico de preços e agendamento dentro de uma única API monolítica, a equipe separou a arquitetura em dois serviços independentes por quatro razões técnicas:
 
-- **Responsabilidades e domínios distintos:** a **Wishlist API** (`src/`) cuida do domínio centrado no usuário (identidade, autenticação, papéis `admin`/`user`, catálogo e wishlists). O **Serviço de Preços** (`price_service/`) cuida de coleta externa, séries temporais (`price_history`), execução em lote e entrega de eventos (`webhook_outbox`), sem conhecer usuários nem cookies.
-- **Reaproveitamento da AV2 sem reescrita:** a base existente da AV2 permaneceu intacta, recebendo apenas o cliente HTTP [`src/price_client.py`](../src/price_client.py) e o receptor de alertas [`src/routers/alerts.py`](../src/routers/alerts.py).
-- **Isolamento de falhas e degradação controlada:** instabilidades na CheapShark ou a hibernação do Serviço de Preços no Render gratuito **não derrubam o login nem a wishlist**. Em `src/price_client.py`, falhas retornam `None` (`PriceServiceUnavailable`) e o endpoint `GET /wishlist` ([`src/routers/wishlist.py`](../src/routers/wishlist.py)) devolve `price_status` (`"ok"`, `"not_tracked"` ou `"unavailable"`), além de reagendar automaticamente via `BackgroundTasks` jogos ainda não monitorados (*self-healing*).
-- **Bancos separados (*Database per Service*):** embora usem a mesma instância MySQL na Aiven por economia, cada serviço possui seu próprio banco (`DB_NAME=wishlist` e `DB_NAME=prices`) e scripts independentes, sem `JOIN` entre domínios. No Render, sobem em 3 Web Services com `requirements.txt` enxutos e isolados.
+- **Separação de domínios e coesão:** a **Wishlist API** (`src/`) concentra o domínio centrado no usuário (identidade, autenticação, papéis `admin`/`user`, catálogo e wishlists). O **Serviço de Preços** (`price_service/`) cuida exclusivamente de coleta externa, séries temporais (`price_history`), varreduras em lote e entrega confiável de eventos (`webhook_outbox`), sem conhecer usuários ou sessões.
+- **Reaproveitamento da base anterior sem reescrita:** a estrutura central da Wishlist API foi preservada, recebendo apenas o cliente HTTP [`src/price_client.py`](../src/price_client.py), o módulo de login social [`src/github_oauth.py`](../src/github_oauth.py) e o receptor de alertas [`src/routers/alerts.py`](../src/routers/alerts.py).
+- **Isolamento de falhas e degradação controlada:** instabilidades na CheapShark ou a hibernação do Serviço de Preços no Render gratuito **não derrubam o login nem a wishlist**. Em `src/price_client.py`, falhas de comunicação retornam `None` (`PriceServiceUnavailable`) e o endpoint `GET /wishlist` ([`src/routers/wishlist.py`](../src/routers/wishlist.py)) informa `price_status` (`"ok"`, `"not_tracked"` ou `"unavailable"`), reagendando automaticamente via `BackgroundTasks` jogos ainda não monitorados (*self-healing*).
+- **Bancos separados (*Database per Service*):** embora compartilhem a instância MySQL da Aiven por restrição de custo, cada serviço utiliza seu próprio banco lógico (`DB_NAME=wishlist` e `DB_NAME=prices`) e migrações independentes, sem `JOIN` entre domínios. No Render, sobem em Web Services isolados com `requirements.txt` enxutos.
 
 | Critério | Monólito (Tudo em `src/`) | Dois Serviços (Arquitetura Adotada) |
 |---|---|---|
@@ -60,7 +64,7 @@ Em vez de embutir o monitoramento de preços na API da AV2, a equipe separou o s
 
 ## 3. Uso Independente e Comercialização do Serviço de Preços
 
-Por ter sido projetado sem nenhuma dependência de `users`, `wishlist` ou sessão de login, o `price_service/` já opera como um **componente autônomo** (*standalone*). Seu contrato genérico recebe apenas pares `{game_id, title}` em `POST /tracked`, expõe preços e histórico em `GET /prices` e `GET /prices/{game_id}/history`, e notifica quedas de preço via webhook para a URL configurada em `WISHLIST_API_URL` assinada com `INTERNAL_SECRET`.
+Por ter sido modelado em [`price_service/models.py`](../price_service/models.py) e [`price_service/main.py`](../price_service/main.py) sem nenhuma dependência de `users`, `wishlist` ou sessão de login, o Serviço de Preços funciona como um **componente autônomo** (*standalone*). Seu contrato genérico recebe apenas pares `{game_id, title}` em `POST /tracked`, expõe preços e histórico em `GET /prices` e `GET /prices/{game_id}/history`, e notifica quedas de preço via webhook para a URL configurada em `WISHLIST_API_URL` assinada com `INTERNAL_SECRET`.
 
 ### Exemplos de Uso Independente (Sem a Wishlist API)
 
@@ -115,7 +119,7 @@ A **CheapShark API v1.0** foi escolhida por ser **gratuita, dispensar cadastro o
 | **Menor Histórico** | Nativo (`cheapestPriceEver`) | Não fornece | Fornece | Não fornece |
 | **Consultas em Lote** | Até 25 `gameID`s (`?ids=`) | Não otimizado | Sim | Não aplicável |
 
-- **Limitações aceitas e mitigadas em [`price_service/cheapshark.py`](../price_service/cheapshark.py):** preços exclusivamente em dólar (`currency = "USD"`), obrigatoriedade de `User-Agent` descritivo (`WishlistAV3/1.0`), *rate limit* (`HTTP 429` tratado pela exceção `RateLimited`), máximo de 25 IDs por consulta (`BATCH_SIZE = 25`), limite de `RESOLVE_PER_CHECK = 10` buscas novas por rodada, cache em memória de `/stores` e uso do link oficial `https://www.cheapshark.com/redirect?dealID=...`. Como só o Serviço de Preços fala com ela via padrão *Adapter*, trocar de fornecedor no futuro não afeta a Wishlist API.
+- **Limitações aceitas e mitigadas em [`price_service/cheapshark.py`](../price_service/cheapshark.py):** preços exclusivamente em dólar (`currency = "USD"`), obrigatoriedade de `User-Agent` descritivo (`WishlistAV3/1.0`), *rate limit* (`HTTP 429` tratado pela exceção `RateLimited`), máximo de 25 IDs por consulta (`BATCH_SIZE = 25`), limite de `RESOLVE_PER_CHECK = 10` buscas novas por rodada, cache em memória de 24h para `/stores` e uso do link oficial `https://www.cheapshark.com/redirect?dealID=...`. Como só o Serviço de Preços fala com ela via padrão *Adapter*, trocar de fornecedor no futuro não afeta a Wishlist API.
 
 ---
 
@@ -123,18 +127,20 @@ A **CheapShark API v1.0** foi escolhida por ser **gratuita, dispensar cadastro o
 
 O workflow [`.github/workflows/check-prices.yml`](../.github/workflows/check-prices.yml) atua apenas como um disparador externo agendado (`cron: "0 */6 * * *"` e `workflow_dispatch`), acordando ambos os serviços no Render (`GET /`) e chamando `POST /check` com assinatura HMAC. Foi escolhido porque o plano gratuito do Render hiberna serviços após 15 minutos (matando agendadores em memória) e o Cron Job nativo do Render é pago.
 
-Sobre o questionamento levantado acerca de **custo e escalabilidade com o aumento de jobs**:
+Sobre **custo e escalabilidade com o aumento de jobs**:
 
 1. **Custo em repositórios públicos e privados:** em **repositórios públicos** (como este projeto), os runners padrão do GitHub Actions (`ubuntu-latest`) são **totalmente gratuitos e possuem minutos ilimitados** (*unmetered*), não havendo cobrança por quantidade de execuções. Mesmo em repositórios privados, o plano gratuito inclui **2.000 minutos/mês**; 4 execuções diárias de ~1–2 min consomem cerca de 120–240 min/mês (~10% da cota).
 2. **O número de jobs não cresce com o número de usuários ou jogos:** aumentar a base de usuários ou o catálogo monitorado **não cria novos jobs no GitHub Actions**. Continua existindo **apenas 1 único job agendado** chamando `POST /check`, enquanto o crescimento de jogos é absorvido internamente em lotes de 25 IDs na CheapShark.
-3. **Limitações reais de escala (análise crítica):** onde a ressalva do professor procede é em um cenário comercial privado de alta frequência ou SLA rígido: o GitHub Actions limita a **concorrência simultânea** (20 jobs no plano Free, 40 no Pro, 60 no Team), o `cron` pode sofrer atrasos de vários minutos sob carga do GitHub, workflows agendados são desativados após 60 dias sem commits e repositórios privados comerciais pagam por minuto excedente. Como o acoplamento é mínimo (apenas uma chamada HTTP assinada a `POST /check`), migrar o gatilho para **AWS EventBridge**, **Cloud Scheduler** ou **Render Cron Job** exige **zero alteração no código** dos dois serviços.
+3. **Limitações reais de escala (análise crítica):** em um cenário comercial privado de alta frequência ou SLA rígido, o GitHub Actions limita a **concorrência simultânea** (20 jobs no plano Free, 40 no Pro, 60 no Team), o `cron` pode sofrer atrasos de alguns minutos sob carga da plataforma, workflows agendados são desativados após 60 dias sem atividade no repositório e repositórios privados pagam por minuto excedente. Como o acoplamento é mínimo (apenas uma chamada HTTP assinada a `POST /check`), migrar o gatilho para **AWS EventBridge**, **Cloud Scheduler** ou **Render Cron Job** exige **zero alteração no código** dos dois serviços.
 
 ---
 
-## 8. Segurança das Integrações e Estado Atual
+## 8. Segurança, Autenticação (OAuth 2.0 e HMAC) e Implantação
 
-- **Autenticação de usuários (sem Bearer Token; OAuth2 só no login com GitHub):** senhas com **Argon2** (`pwdlib`), sessão *stateless* em cookie assinado (`itsdangerous`, `HttpOnly`, `SameSite=Lax`, `Secure`, validade de 8h), revogação global via `session_version` e RBAC (`admin` e `user`). Na AV3, o 2FA por SMS da AV2 foi removido ([`migrations/003_remove_otp.sql`](../migrations/003_remove_otp.sql)) pelas limitações do Twilio *trial* (40 envios e números pré-verificados), mantendo `stage: "active"` em [`src/security.py`](../src/security.py) para invalidar cookies pendentes antigos. Com a liberação do professor, foi incluído o **login com GitHub** (OAuth 2.0, fluxo *Authorization Code*, [`src/github_oauth.py`](../src/github_oauth.py)): `state` aleatório em cookie assinado contra CSRF, troca do `code` por token apenas no servidor, vínculo pelo `github_id` ou pelo email verificado e, ao final, o mesmo cookie de sessão do login com senha (o token do GitHub é descartado).
-- **Autenticação entre serviços (HMAC-SHA256):** [`src/signing.py`](../src/signing.py) e [`price_service/signing.py`](../price_service/signing.py) assinam `timestamp\nMÉTODO\ncaminho?query\ncorpo` com `INTERNAL_SECRET` nos headers `X-Timestamp` (janela anti-*replay* de 300 s) e `X-Signature: sha256=<hex>`, comparados via `hmac.compare_digest`. Todo tráfego externo usa HTTPS no Render e TLS com `ca.pem` no MySQL da Aiven.
-- **Estado atual:** toda a arquitetura distribuída — rotas dos dois serviços, `price_client.py`, cliente CheapShark em [`price_service/cheapshark.py`](../price_service/cheapshark.py) (`search_game`, `get_games` em lotes de 25 e `store_name` com cache), `notifier.py` com *outbox*, webhook idempotente em `alerts.py`, assinatura HMAC, frontend Streamlit, workflow do GitHub Actions e suíte de testes automatizados (`tests/`) — está implementada e validada localmente. Resta concluir a configuração dos Web Services no Render e Secrets no GitHub Actions.
+- **Autenticação de usuários (e-mail/senha e GitHub OAuth 2.0):**
+  - *Login tradicional e sessão:* senhas protegidas com hash **Argon2** (`pwdlib`) e sessão *stateless* em cookie assinado (`itsdangerous`, `HttpOnly`, `SameSite=Lax`, `Secure` em produção, validade de 8h), sem uso de Bearer Token na API. O campo `session_version` permite revogar sessões em todos os dispositivos (`POST /auth/logout-all`) e o controle de acesso RBAC (`require_admin`, `require_user`) separa gestão do catálogo (`admin`) de listas e alertas pessoais (`user`). A verificação em duas etapas por SMS da versão anterior foi descontinuada ([`migrations/003_remove_otp.sql`](../migrations/003_remove_otp.sql)) pelas limitações do modo *trial* do Twilio, preservando `stage: "active"` em [`src/security.py`](../src/security.py) para invalidar cookies pendentes legados.
+  - *Login com GitHub (OAuth 2.0 — Authorization Code):* implementado em [`src/github_oauth.py`](../src/github_oauth.py), [`src/routers/auth.py`](../src/routers/auth.py), [`migrations/004_github_oauth.sql`](../migrations/004_github_oauth.sql) e [`frontend/app.py`](../frontend/app.py). As rotas `/auth/github/login` (`?to=api` ou `?to=frontend`), `/auth/github/callback` e `/auth/github/ticket` protegem o fluxo contra CSRF com `state` aleatório em cookie assinado (`github_oauth`, 10 min), trocam o `code` pelo *access token* apenas no servidor para ler `/user` e `/user/emails` (exigindo e-mail verificado), vinculam a conta por `github_id` ou e-mail existente e descartam imediatamente o token do GitHub, emitindo o mesmo cookie de sessão da API. Pelo Streamlit (`?to=frontend`), um *ticket* assinado válido por 60 s transfere a autenticação para a sessão HTTP do servidor frontend.
+- **Autenticação entre serviços (HMAC-SHA256) e transporte:** [`src/signing.py`](../src/signing.py) e [`price_service/signing.py`](../price_service/signing.py) assinam `timestamp\nMÉTODO\ncaminho?query\ncorpo` com `INTERNAL_SECRET` nos headers `X-Timestamp` (janela anti-*replay* de 300 s) e `X-Signature: sha256=<hex>`, comparados via `hmac.compare_digest`. Todo tráfego externo usa HTTPS no Render e TLS com `ca.pem` no MySQL da Aiven.
+- **Implantação e validação:** a solução opera em três Web Services publicados no Render — Wishlist API (`https://sistema-de-wishlist.onrender.com`), Serviço de Preços (`https://wishlist-precos.onrender.com`) e Frontend Streamlit (`https://sistema-de-wishlist-front.onrender.com`) — conectados aos dois bancos isolados na Aiven e ao agendamento periódico no GitHub Actions. Todo o ecossistema — incluindo busca/lotes da CheapShark, fluxo GitHub OAuth 2.0, assinatura HMAC, *outbox*, webhook idempotente e fluxo integrado ponta a ponta — é coberto por uma suíte de **23 testes automatizados** (`tests/`).
 
-**Conclusão:** A separação entre `Wishlist API` e `Serviço de Preços` atende integralmente aos objetivos da AV3 com fronteiras arquiteturais reais, garantindo isolamento de falhas externas, independência de dados e reuso comercial do monitor de preços, aliando comunicação síncrona (REST) e orientada a eventos (Webhook + Outbox) com segurança por HMAC-SHA256 e deploy contínuo gratuito.
+**Conclusão:** A separação entre `Wishlist API` e `Serviço de Preços` atende integralmente aos requisitos da disciplina com fronteiras arquiteturais reais, garantindo isolamento de falhas externas, independência de dados e viabilidade comercial do monitor de preços, combinando comunicação síncrona (REST) e orientada a eventos (Webhook + Outbox) com autenticação híbrida (cookie assinado, GitHub OAuth 2.0 e HMAC-SHA256) e implantação em nuvem.

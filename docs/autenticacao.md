@@ -124,7 +124,7 @@ INTERNAL_SECRET=<outra chave, gerada do mesmo jeito; igual nos dois serviços e 
 GITHUB_CLIENT_ID=<Client ID>
 GITHUB_CLIENT_SECRET=<Client secret>
 GITHUB_REDIRECT_URI=https://sistema-de-wishlist.onrender.com/auth/github/callback  # igual ao callback do OAuth App
-FRONTEND_URL=https://<nome-do-frontend>.onrender.com
+FRONTEND_URL=https://sistema-de-wishlist-front.onrender.com
 ```
 
 Só no ambiente local:

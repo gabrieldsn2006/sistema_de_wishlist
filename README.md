@@ -113,8 +113,8 @@ Por que essas escolhas (e não mensageria, por exemplo) está explicado no guia 
 | Serviço | URL |
 |---|---|
 | Wishlist API | `https://sistema-de-wishlist.onrender.com` (Swagger em `/docs`) |
-| Serviço de Preços | `https://<nome-do-servico>.onrender.com` (Swagger em `/docs`) |
-| Frontend | `https://<nome-do-frontend>.onrender.com` |
+| Serviço de Preços | `https://wishlist-precos.onrender.com` (Swagger em `/docs`) |
+| Frontend | `https://sistema-de-wishlist-front.onrender.com` |
 
 No plano grátis do Render, cada serviço dorme depois de 15 minutos sem uso e leva até 1 minuto para acordar.
 
@@ -146,14 +146,14 @@ SECRET_KEY=chave_secreta_dos_cookies
 INTERNAL_SECRET=chave_compartilhada_entre_os_servicos
 
 # Integração
-PRICE_SERVICE_URL=https://<nome-do-servico>.onrender.com
+PRICE_SERVICE_URL=https://wishlist-precos.onrender.com
 PRICE_SERVICE_TIMEOUT=10   # opcional, em segundos
 
 # Login com GitHub (OAuth App, ver abaixo)
 GITHUB_CLIENT_ID=client_id_do_oauth_app
 GITHUB_CLIENT_SECRET=client_secret_do_oauth_app
 GITHUB_REDIRECT_URI=https://sistema-de-wishlist.onrender.com/auth/github/callback
-FRONTEND_URL=https://<nome-do-frontend>.onrender.com   # para onde o login com GitHub volta
+FRONTEND_URL=https://sistema-de-wishlist-front.onrender.com   # para onde o login com GitHub volta
 ```
 
 **Serviço de Preços**
@@ -411,7 +411,7 @@ Todas as rotas agem sobre a wishlist do usuário logado. Itens de outros usuári
 
 ## Endpoints do Serviço de Preços
 
-Todas as rotas, menos `GET /`, exigem a assinatura HMAC (`X-Timestamp` e `X-Signature`). Preços sempre em dólar.
+Base: `https://wishlist-precos.onrender.com`. Todas as rotas, menos `GET /`, exigem a assinatura HMAC (`X-Timestamp` e `X-Signature`). Preços sempre em dólar.
 
 | Método | Rota | Quem chama | Descrição |
 |---|---|---|---|

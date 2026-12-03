@@ -158,7 +158,7 @@ def catalog_page():
 
 
 def usd(value) -> str:
-    return f"US$ {value:,.2f}" if value is not None else "-"
+    return f"US\\$ {value:,.2f}" if value is not None else "-"
 
 
 def price_text(item: dict) -> str:

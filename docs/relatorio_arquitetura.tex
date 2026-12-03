@@ -5,9 +5,9 @@
 \usepackage[portuguese]{babel}
 \usepackage{lmodern}
 \usepackage{microtype}
-\usepackage[top=1.75cm,bottom=1.75cm,left=1.85cm,right=1.85cm]{geometry}
+\usepackage[top=1.7cm,bottom=1.7cm,left=1.8cm,right=1.8cm]{geometry}
 \linespread{1.0}
-\setlength{\intextsep}{6pt}
+\setlength{\intextsep}{5pt}
 \usepackage{graphicx}
 \usepackage{booktabs}
 \usepackage{tabularx}
@@ -44,9 +44,9 @@
 \fancyfoot[C]{\footnotesize\thepage}
 \renewcommand{\headrulewidth}{0.4pt}
 
-\titlespacing*{\section}{0pt}{8pt}{3pt}
-\titlespacing*{\subsection}{0pt}{6pt}{2pt}
-\setlist{itemsep=1.5pt, topsep=2pt, parsep=0pt, leftmargin=*}
+\titlespacing*{\section}{0pt}{7pt}{2.5pt}
+\titlespacing*{\subsection}{0pt}{5pt}{2pt}
+\setlist{itemsep=1.2pt, topsep=2pt, parsep=0pt, leftmargin=*}
 \emergencystretch=3em
 \newcolumntype{Y}{>{\raggedright\arraybackslash}X}
 
@@ -57,20 +57,22 @@
     {\large\bfseries\color{darkblue} Relatório Técnico de Arquitetura e Decisões de Integração — AV3\par}
     \vspace{2pt}
     {\normalsize\color{primaryblue} Sistema de Wishlist de Jogos com Monitoramento de Preços\par}
-    \vspace{4pt}
+    \vspace{3pt}
     {\footnotesize
+    \textbf{Universidade de Fortaleza (UNIFOR)} \quad|\quad \textbf{Disciplina:} Técnicas de Integração de Sistemas\\
     \textbf{Equipe:} Victor Lins Gurgel do Amaral \textperiodcentered{} Lorenzo Barros Calheiros Pinheiro \textperiodcentered{} Gabriel De Sousa Nobre\\
-    \textbf{Disciplina:} Técnicas de Integração de Sistemas \quad|\quad
-    \textbf{Repositório:} \url{https://github.com/gabrieldsn2006/sistema_de_wishlist} (\texttt{main}, commit \texttt{5e1ab7a})
+    \textbf{Repositório:} \url{https://github.com/gabrieldsn2006/sistema_de_wishlist}
     \par}
 \end{center}
 \vspace{-4pt}
 \hrule
-\vspace{6pt}
+\vspace{5pt}
 
-\section{Visão Geral da Arquitetura}
+\section{Visão Geral da Arquitetura e Funcionalidades}
 
-O \textbf{Sistema de Wishlist de Jogos} evoluiu da AV2 (API REST monolítica com 2FA por SMS) para uma \textbf{arquitetura distribuída baseada em serviços} (AV3). O usuário gerencia sua lista de desejos, consulta o menor preço atual e histórico dos jogos (em dólar, USD) e recebe alertas automáticos quando algum preço cai. A solução integra \textbf{dois sistemas de API próprios} (\textbf{Wishlist API} em \texttt{src/} e \textbf{Serviço de Preços} em \texttt{price\_service/}) à API externa \textbf{CheapShark}, ao agendador \textbf{GitHub Actions} e ao frontend \textbf{Streamlit} (\texttt{frontend/}).
+O \textbf{Sistema de Wishlist de Jogos} é uma solução distribuída para acompanhamento de preços de jogos de PC. Suas principais funcionalidades incluem: cadastro e autenticação de usuários (por e-mail/senha ou conta GitHub via OAuth~2.0), curadoria de catálogo por administradores (\texttt{admin}), montagem de lista de desejos pessoal (\texttt{user}) com exibição do menor preço atual, loja, desconto, link da oferta e menor preço histórico (em dólar, USD), verificação periódica automática e recebimento/dispensa de alertas de queda de preço.
+
+A arquitetura integra \textbf{dois sistemas de API próprios} (\textbf{Wishlist API} em \texttt{src/} e \textbf{Serviço de Preços} em \texttt{price\_service/}) e \textbf{dois sistemas externos} (\textbf{CheapShark API} e \textbf{GitHub OAuth~2.0}), além do agendador \textbf{GitHub Actions} e do frontend \textbf{Streamlit} (\texttt{frontend/}).
 
 \begin{table}[H]
 \centering
@@ -79,12 +81,13 @@ O \textbf{Sistema de Wishlist de Jogos} evoluiu da AV2 (API REST monolítica com
 \footnotesize
 \begin{tabularx}{\textwidth}{@{}l l Y@{}}
 \toprule
-\textbf{Componente} & \textbf{Pasta / Origem} & \textbf{Responsabilidade Principal} \\
+\textbf{Componente} & \textbf{Pasta / Origem} & \textbf{Papel e Funcionalidades} \\
 \midrule
-Wishlist API & \texttt{src/} (FastAPI) & Usuários, sessão em cookie assinado, papéis (\texttt{admin}/\texttt{user}), catálogo, wishlists e alertas. \\
+Wishlist API & \texttt{src/} (FastAPI) & Usuários, login (senha e GitHub), sessão em cookie assinado, papéis (\texttt{admin}/\texttt{user}), catálogo, wishlists e alertas. \\
 Serviço de Preços & \texttt{price\_service/} (FastAPI) & Rastreamento na CheapShark, histórico temporal, checagem em lote e envio via \textit{outbox}/webhook. \\
 Frontend Web & \texttt{frontend/} (Streamlit) & Interface gráfica por papel; atua exclusivamente como cliente HTTP da Wishlist API. \\
 CheapShark API & Externa (REST pública) & Cotações atuais, descontos e menor preço histórico de jogos de PC (sempre em USD). \\
+GitHub OAuth 2.0 & Externa (OAuth 2.0) & Autenticação social (\textit{Authorization Code}), fornecendo perfil e e-mail verificado. \\
 GitHub Actions & \texttt{.github/workflows/} & Agendador externo que desperta os serviços e dispara \texttt{POST /check} a cada 6 horas. \\
 \bottomrule
 \end{tabularx}
@@ -94,23 +97,27 @@ GitHub Actions & \texttt{.github/workflows/} & Agendador externo que desperta os
 \centering
 \resizebox{\textwidth}{!}{%
 \begin{tikzpicture}[
-    service/.style={rectangle, rounded corners=4pt, draw=primaryblue, thick, fill=boxfill, align=center, minimum height=1.15cm, font=\small},
-    external/.style={rectangle, rounded corners=4pt, draw=orange!70!black, thick, fill=extfill, align=center, minimum height=1.1cm, font=\small},
-    db/.style={cylinder, shape border rotate=90, aspect=0.24, draw=green!50!black, thick, fill=dbfill, align=center, minimum width=3.1cm, minimum height=1.0cm, font=\small},
-    arr/.style={-{Stealth[length=2.4mm]}, thick, color=darkblue}
+    service/.style={rectangle, rounded corners=4pt, draw=primaryblue, thick, fill=boxfill, align=center, minimum height=1.1cm, font=\small},
+    external/.style={rectangle, rounded corners=4pt, draw=orange!70!black, thick, fill=extfill, align=center, minimum height=1.05cm, font=\small},
+    db/.style={cylinder, shape border rotate=90, aspect=0.24, draw=green!50!black, thick, fill=dbfill, align=center, minimum width=3.0cm, minimum height=0.95cm, font=\small},
+    arr/.style={-{Stealth[length=2.3mm]}, thick, color=darkblue},
+    biarr/.style={{Stealth[length=2.3mm]}-{Stealth[length=2.3mm]}, thick, color=darkblue}
 ]
-    % Coluna 1 (x = 0)
-    \node[service, minimum width=4.2cm] (fe) at (0, 3.0) {\textbf{Frontend (Streamlit)}\\ \footnotesize\texttt{frontend/app.py}};
-    \node[service, minimum width=4.2cm] (wa) at (0, 0) {\textbf{Wishlist API (FastAPI)}\\ \footnotesize\texttt{src/main.py} (v2.0.0)};
-    \node[db] (dbw) at (0, -2.75) {\textbf{MySQL Aiven}\\ \footnotesize Banco: \texttt{wishlist}};
+    % Coluna 1 (x = -6.4)
+    \node[external, minimum width=3.2cm] (gho) at (-6.4, 0) {\textbf{GitHub OAuth}\\ \footnotesize Externa (OAuth 2.0)};
 
-    % Coluna 2 (x = 9.0)
-    \node[external, minimum width=4.4cm] (gha) at (9.0, 3.0) {\textbf{GitHub Actions}\\ \footnotesize Cron a cada 6h};
-    \node[service, minimum width=4.4cm] (ps) at (9.0, 0) {\textbf{Serviço de Preços (FastAPI)}\\ \footnotesize\texttt{price\_service/main.py} (v1.0.0)};
-    \node[db] (dbp) at (9.0, -2.75) {\textbf{MySQL Aiven}\\ \footnotesize Banco: \texttt{prices}};
+    % Coluna 2 (x = 0)
+    \node[service, minimum width=4.0cm] (fe) at (0, 2.95) {\textbf{Frontend (Streamlit)}\\ \footnotesize\texttt{frontend/app.py}};
+    \node[service, minimum width=4.0cm] (wa) at (0, 0) {\textbf{Wishlist API (FastAPI)}\\ \footnotesize\texttt{src/main.py}};
+    \node[db] (dbw) at (0, -2.7) {\textbf{MySQL Aiven}\\ \footnotesize Banco: \texttt{wishlist}};
 
-    % Coluna 3 (x = 15.6)
-    \node[external, minimum width=3.4cm] (cs) at (15.6, 0) {\textbf{CheapShark API}\\ \footnotesize Externa (v1.0)};
+    % Coluna 3 (x = 8.4)
+    \node[external, minimum width=4.2cm] (gha) at (8.4, 2.95) {\textbf{GitHub Actions}\\ \footnotesize Cron a cada 6h};
+    \node[service, minimum width=4.2cm] (ps) at (8.4, 0) {\textbf{Serviço de Preços (FastAPI)}\\ \footnotesize\texttt{price\_service/main.py}};
+    \node[db] (dbp) at (8.4, -2.7) {\textbf{MySQL Aiven}\\ \footnotesize Banco: \texttt{prices}};
+
+    % Coluna 4 (x = 15.0)
+    \node[external, minimum width=3.2cm] (cs) at (15.0, 0) {\textbf{CheapShark API}\\ \footnotesize Externa (v1.0)};
 
     % Conexoes verticais
     \draw[arr] (fe.south) -- node[pos=0.40, right=3pt, font=\scriptsize, align=left] {REST/JSON\\ + Cookie assinado} (wa.north);
@@ -119,13 +126,14 @@ GitHub Actions & \texttt{.github/workflows/} & Agendador externo que desperta os
     \draw[arr] (ps.south) -- node[midway, right=3pt, font=\scriptsize, align=left] {MySQL TLS\\ (\texttt{ca.pem})} (dbp.north);
 
     % Conexoes horizontais
-    \draw[arr] ([yshift=8pt]wa.east) -- node[pos=0.55, above=3pt, font=\scriptsize, align=center] {REST/JSON + HMAC\\ (\texttt{/tracked}, \texttt{/prices})} ([yshift=8pt]ps.west);
-    \draw[arr] ([yshift=-8pt]ps.west) -- node[pos=0.45, below=3pt, font=\scriptsize, align=center] {Webhook + HMAC\\ (\texttt{/webhooks/price-drop})} ([yshift=-8pt]wa.east);
+    \draw[biarr] (gho.east) -- node[midway, above=3pt, font=\scriptsize, align=center] {OAuth 2.0\\ (Auth Code)} (wa.west);
+    \draw[arr] ([yshift=8pt]wa.east) -- node[pos=0.53, above=3pt, font=\scriptsize, align=center] {REST/JSON + HMAC\\ (\texttt{/tracked}, \texttt{/prices})} ([yshift=8pt]ps.west);
+    \draw[arr] ([yshift=-8pt]ps.west) -- node[pos=0.47, below=3pt, font=\scriptsize, align=center] {Webhook + HMAC\\ (\texttt{/webhooks/price-drop})} ([yshift=-8pt]wa.east);
     \draw[arr] (ps.east) -- node[midway, above=3pt, font=\scriptsize, align=center] {REST GET\\ (lotes de 25)} (cs.west);
 \end{tikzpicture}%
 }
 
-\vspace{4pt}
+\vspace{3pt}
 {\scriptsize
 \textbf{Legenda (Deploy):}\;\;
 \tikz[baseline=-0.3ex]\draw[draw=primaryblue, thick, fill=boxfill, rounded corners=1pt] (0,0) rectangle (0.26,0.26);~\textbf{Render} (Web Services próprios)\quad
@@ -138,10 +146,10 @@ GitHub Actions & \texttt{.github/workflows/} & Agendador externo que desperta os
 
 \section{Por que Dois Serviços (\texttt{Wishlist API} e \texttt{Serviço de Preços})?}
 
-Em vez de embutir coleta na CheapShark, histórico e agendamento dentro da API da AV2, optou-se por extrair o monitoramento para um segundo serviço independente (\texttt{price\_service/}) por quatro razões centrais verificadas no código:
+Em vez de embutir coleta na CheapShark, histórico e agendamento dentro de uma API monolítica, optou-se por extrair o monitoramento para um segundo serviço independente (\texttt{price\_service/}) por quatro razões centrais verificadas no código:
 \begin{itemize}
     \item \textbf{Separação de domínios e coesão:} a \textbf{Wishlist API} (\texttt{src/}) concentra identidade, autenticação, papéis (\texttt{admin}/\texttt{user}), catálogo e wishlists; o \textbf{Serviço de Preços} (\texttt{price\_service/}) cuida exclusivamente de rastreamento externo, séries temporais (\texttt{price\_history}), varredura em lote e entrega de eventos (\texttt{webhook\_outbox}), sem conhecer usuários ou cookies.
-    \item \textbf{Reaproveitamento da AV2 sem reescrita:} a API anterior foi preservada, recebendo apenas o cliente REST \texttt{src/price\_client.py} e o receptor de alertas \texttt{src/routers/alerts.py}.
+    \item \textbf{Reaproveitamento sem reescrita:} a API base foi preservada, recebendo apenas o cliente REST \texttt{src/price\_client.py}, o cliente OAuth \texttt{src/github\_oauth.py} e o receptor de alertas \texttt{src/routers/alerts.py}.
     \item \textbf{Isolamento de falhas e degradação controlada:} instabilidades na CheapShark ou a hibernação do Serviço de Preços no Render gratuito \textbf{não derrubam o login nem a wishlist}. Em \texttt{src/price\_client.py}, falhas retornam \texttt{None} (\texttt{PriceServiceUnavailable}) e a rota \texttt{GET /wishlist} devolve \texttt{price\_status} (\texttt{"ok"}, \texttt{"not\_tracked"} ou \texttt{"unavailable"}), reagendando em segundo plano (\texttt{BackgroundTasks}) jogos não rastreados (\textit{self-healing}).
     \item \textbf{Bancos e deploys independentes:} embora compartilhem a instância MySQL da Aiven por custo, operam em bancos isolados (\texttt{DB\_NAME=wishlist} e \texttt{DB\_NAME=prices}), sem \texttt{JOIN} entre domínios, e sobem no Render em Web Services separados com \texttt{requirements.txt} enxutos.
 \end{itemize}
@@ -237,28 +245,28 @@ Consultas em Lote & Até 25 IDs (\texttt{?ids=}) & Não otimizado & Sim & Não a
 \end{table}
 
 \begin{itemize}
-    \item \textbf{Limitações mitigadas em \texttt{price\_service/cheapshark.py}:} preços sempre em dólar (\texttt{currency = "USD"}), exigência de \texttt{User-Agent} descritivo (\texttt{WishlistAV3/1.0}), limite de requisições (\texttt{HTTP 429} tratado por \texttt{RateLimited}), consultas em lotes de até 25 IDs (\texttt{BATCH\_SIZE = 25}), teto de \texttt{RESOLVE\_PER\_CHECK = 10} buscas novas por execução, cache em memória para \texttt{/stores} e link obrigatório de redirecionamento (\texttt{redirect?dealID=...}). Por estar encapsulada pelo padrão \textit{Adapter}, uma troca futura de provedor não afeta a Wishlist API.
+    \item \textbf{Limitações mitigadas em \texttt{price\_service/cheapshark.py}:} preços sempre em dólar (\texttt{currency = "USD"}), exigência de \texttt{User-Agent} descritivo (\texttt{WishlistAV3/1.0}), limite de requisições (\texttt{HTTP 429} tratado por \texttt{RateLimited}), consultas em lotes de até 25 IDs (\texttt{BATCH\_SIZE = 25}), teto de \texttt{RESOLVE\_PER\_CHECK = 10} buscas novas por execução, cache em memória de 24~h para \texttt{/stores} e link obrigatório de redirecionamento (\texttt{redirect?dealID=...}). Por estar encapsulada pelo padrão \textit{Adapter}, uma troca futura de provedor não afeta a Wishlist API.
 \end{itemize}
 
 \section{GitHub Actions como Agendador — Justificativa, Custo e Escala}
 
 O workflow \texttt{.github/workflows/check-prices.yml} atua apenas como um disparador externo agendado (\texttt{cron: "0 */6 * * *"} e disparo manual \texttt{workflow\_dispatch}), despertando ambos os serviços (\texttt{GET /}) e chamando \texttt{POST /check} assinado com HMAC. Foi escolhido porque o plano gratuito do Render hiberna instâncias após 15 minutos (interrompendo agendadores em memória) e o Cron Job nativo do Render é pago.
 
-Diante do questionamento sobre se o GitHub Actions \textbf{encareceria ou deixaria de escalar com o aumento de jobs}, cabem três esclarecimentos técnicos precisos:
+Sobre \textbf{custo e escalabilidade com o aumento de jobs}, cabem três esclarecimentos técnicos:
 \begin{enumerate}
     \item \textbf{Custo em repositórios públicos e privados:} em \textbf{repositórios públicos} (como este projeto), os runners padrão (\texttt{ubuntu-latest}) do GitHub Actions são \textbf{totalmente gratuitos e com minutos ilimitados} (\textit{unmetered}), sem cobrança por quantidade de execuções. Mesmo em repositórios privados, a cota gratuita é de \textbf{2.000 minutos/mês}; 4 checagens diárias de 1--2 min consomem cerca de 120--240 min/mês ($\sim$10\% da cota).
     \item \textbf{O número de jobs não cresce com usuários ou jogos:} ampliar usuários ou jogos monitorados \textbf{não gera novos jobs} no GitHub Actions. Continua existindo \textbf{apenas 1 job agendado} chamando \texttt{POST /check}, enquanto o aumento do catálogo é absorvido em lotes de 25 IDs dentro do Serviço de Preços.
-    \item \textbf{Limitações reais de escala (análise crítica):} a ressalva procede em cenários comerciais privados de alta frequência ou SLA estrito, pois o Actions possui limite de \textbf{concorrência} (20 jobs simultâneos no Free, 40 no Pro, 60 no Team), imprecisão de minutos no horário do \texttt{cron}, desativação automática após 60 dias sem commits e cobrança em repositórios privados acima da cota. Como o único acoplamento é uma requisição HTTP assinada para \texttt{POST /check}, migrar o gatilho para \textbf{AWS EventBridge}, \textbf{Cloud Scheduler} ou \textbf{Render Cron Job} exige \textbf{zero mudança no código} dos serviços.
+    \item \textbf{Limitações reais de escala (análise crítica):} em cenários comerciais privados de alta frequência ou SLA estrito, o Actions possui limite de \textbf{concorrência} (20 jobs simultâneos no Free, 40 no Pro, 60 no Team), imprecisão de minutos no horário do \texttt{cron}, desativação automática após 60 dias sem atividade e cobrança em repositórios privados acima da cota. Como o único acoplamento é uma requisição HTTP assinada para \texttt{POST /check}, migrar o gatilho para \textbf{AWS EventBridge}, \textbf{Cloud Scheduler} ou \textbf{Render Cron Job} exige \textbf{zero mudança no código} dos serviços.
 \end{enumerate}
 
-\section{Segurança das Integrações e Estado Atual no Repositório}
+\section{Segurança, Autenticação (OAuth 2.0 e HMAC) e Implantação}
 
 \begin{itemize}
-    \item \textbf{Usuários (sem Bearer Token; OAuth2 só no login com GitHub):} senhas com \textbf{Argon2} (\texttt{pwdlib}), cookie assinado (\texttt{itsdangerous}, \texttt{HttpOnly}, \texttt{SameSite=Lax}, \texttt{Secure}, 8~h), revogação via \texttt{session\_version} e RBAC (\texttt{admin}/\texttt{user}). Na AV3, o 2FA por SMS da AV2 foi removido (\texttt{migrations/003\_remove\_otp.sql}) pelas restrições da conta \textit{trial} do Twilio, mantendo \texttt{stage: "active"} em \texttt{src/security.py} para recusar cookies antigos. Com a liberação do professor, entrou o \textbf{login com GitHub} (OAuth~2.0, fluxo \textit{Authorization Code}, \texttt{src/github\_oauth.py}): \texttt{state} em cookie assinado contra CSRF, troca do \texttt{code} só no servidor e, ao final, o mesmo cookie de sessão do login com senha.
-    \item \textbf{Entre serviços (HMAC-SHA256):} o módulo idêntico \texttt{signing.py} (presente em \texttt{src/} e \texttt{price\_service/}) assina \texttt{timestamp}, \texttt{MÉTODO}, \texttt{caminho?query} e \texttt{corpo} (separados por \texttt{\textbackslash{}n}) com \texttt{INTERNAL\_SECRET} nos headers \texttt{X-Timestamp} (tolerância de 300~s) e \texttt{X-Signature: sha256=<hex>}, validados com \texttt{hmac.compare\_digest}. Conexões externas usam HTTPS e o MySQL da Aiven usa TLS com \texttt{ca.pem}.
-    \item \textbf{Estado atual:} toda a infraestrutura distribuída, cliente da CheapShark (\texttt{cheapshark.py}), contratos Pydantic, assinatura HMAC, \textit{outbox}, webhook idempotente, remoção do SMS, frontend Streamlit, workflow do GitHub Actions e suíte de testes (\texttt{tests/}) estão implementados e validados localmente; resta configurar os novos serviços no Render e os Secrets no GitHub Actions.
+    \item \textbf{Autenticação de usuários (e-mail/senha e GitHub OAuth 2.0):} o login tradicional valida senha em \textbf{Argon2} (\texttt{pwdlib}) e emite cookie assinado (\texttt{itsdangerous}, \texttt{HttpOnly}, \texttt{SameSite=Lax}, \texttt{Secure}, 8~h), sem Bearer Token na API. A revogação global usa \texttt{session\_version} (\texttt{POST /auth/logout-all}) e o acesso é controlado por RBAC (\texttt{admin}/\texttt{user}). A verificação por SMS foi removida (\texttt{migrations/003\_remove\_otp.sql}) pelas restrições da conta \textit{trial} do Twilio, mantendo \texttt{stage: "active"} em \texttt{src/security.py}. Complementarmente, o sistema oferece \textbf{login com GitHub} (OAuth~2.0, fluxo \textit{Authorization Code}, \texttt{src/github\_oauth.py}, \texttt{migrations/004\_github\_oauth.sql}): \texttt{state} em cookie assinado contra CSRF, troca do \texttt{code} no servidor para ler \texttt{/user} e \texttt{/user/emails} (exigindo e-mail verificado), vínculo por \texttt{github\_id} ou e-mail e descarte imediato do token do GitHub; pelo Streamlit (\texttt{?to=frontend}), um \textit{ticket} assinado de 60~s transfere o cookie para a sessão do frontend.
+    \item \textbf{Entre serviços (HMAC-SHA256) e transporte:} o módulo idêntico \texttt{signing.py} (presente em \texttt{src/} e \texttt{price\_service/}) assina \texttt{timestamp}, \texttt{MÉTODO}, \texttt{caminho?query} e \texttt{corpo} (separados por \texttt{\textbackslash{}n}) com \texttt{INTERNAL\_SECRET} nos headers \texttt{X-Timestamp} (tolerância de 300~s) e \texttt{X-Signature: sha256=<hex>}, validados com \texttt{hmac.compare\_digest}. Conexões externas usam HTTPS no Render e TLS com \texttt{ca.pem} na Aiven.
+    \item \textbf{Implantação e validação:} os serviços no Render (Wishlist API: \url{https://sistema-de-wishlist.onrender.com}; Serviço de Preços: \url{https://wishlist-precos.onrender.com}; Frontend: \url{https://sistema-de-wishlist-front.onrender.com}) conectam-se aos bancos na Aiven e ao GitHub Actions, com \textbf{23 testes automatizados} (\texttt{tests/}) cobrindo CheapShark, OAuth~2.0, HMAC e fluxo ponta a ponta.
 \end{itemize}
 
-\noindent\textbf{Conclusão:} A separação entre \texttt{Wishlist API} e \texttt{Serviço de Preços} atende integralmente aos requisitos da AV3 com fronteiras arquiteturais reais, garantindo isolamento de falhas externas, independência de dados e viabilidade comercial do monitor de preços como serviço autônomo, combinando comunicação síncrona (REST) e orientada a eventos (Webhook + Outbox) com segurança por \texttt{HMAC-SHA256} e deploy contínuo gratuito.
+\noindent\textbf{Conclusão:} A separação entre \texttt{Wishlist API} e \texttt{Serviço de Preços} atende integralmente aos requisitos da disciplina com fronteiras arquiteturais reais, garantindo isolamento de falhas externas, independência de dados e viabilidade comercial do monitor de preços como serviço autônomo, combinando comunicação síncrona (REST) e orientada a eventos (Webhook + Outbox) com segurança por cookie assinado, GitHub OAuth~2.0 e \texttt{HMAC-SHA256}.
 
 \end{document}
