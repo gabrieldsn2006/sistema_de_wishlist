@@ -1,10 +1,10 @@
 # Autenticação e autorização
 
-Requisito do professor: **sem OAuth2 e sem Bearer Token**.
+Requisito do professor: **sem Bearer Token**. OAuth2 só é permitido para o **login com GitHub**.
 
 O projeto tem dois tipos de autenticação:
 
-1. **Usuários** (Streamlit, Postman) → email e senha, com sessão em cookie assinado.
+1. **Usuários** (Streamlit, Postman) → email e senha **ou conta do GitHub** (OAuth 2.0), com sessão em cookie assinado.
 2. **Serviço para serviço** (Wishlist API ↔ Serviço de Preços, GitHub Actions → Serviço de Preços) → assinatura **HMAC** em cada requisição.
 
 ---
@@ -18,6 +18,8 @@ O projeto tem dois tipos de autenticação:
 | Revogação | `session_version` no usuário. Incrementar o número invalida todos os cookies antigos (logout de todos os dispositivos, troca de senha). |
 | Autorização | Papéis `admin` e `user` (coluna `role`). |
 
+A conta do GitHub vinculada fica na coluna `github_id` (ver [login com GitHub](#login-com-github-oauth-20)).
+
 Na AV2 o login tinha um segundo fator por SMS (Twilio Verify). Ele saiu na AV3 porque complicava demais o acesso à aplicação (trial com poucos SMS, só para números verificados).
 
 ### Fluxo de login
@@ -30,6 +32,24 @@ POST /auth/logout-all                + cookie  → 200 (derruba as sessões de t
 ```
 
 A sessão vale 8 horas. O cookie é `HttpOnly`, `SameSite=Lax` e `Secure` (em produção).
+
+### Login com GitHub (OAuth 2.0)
+
+Fluxo **Authorization Code** do GitHub. O token do GitHub só é usado no servidor para ler o perfil e o email, e é descartado; a pessoa recebe o mesmo cookie de sessão do login com senha. Não há Bearer Token na nossa API.
+
+```
+Navegador → GET  /auth/github/login?to=frontend    → 302 para github.com (+ cookie com o state)
+GitHub    → GET  /auth/github/callback?code&state  → confere o state, troca o code por token,
+                                                     lê /user e /user/emails, acha ou cria o usuário
+             to=api:      200 + cookie de sessão neste navegador (Swagger)
+             to=frontend: 303 para o Streamlit com ?ticket=... (assinado, vale 60 s)
+Streamlit → POST /auth/github/ticket {ticket}       → 200 + cookie de sessão (no servidor do Streamlit)
+```
+
+- **state contra CSRF:** um valor aleatório vai para o GitHub e também num cookie assinado do navegador (`HttpOnly`, 10 min, só em `/auth/github`). Na volta os dois precisam ser iguais; senão o login não começou neste navegador e é recusado.
+- **Por que um ticket no frontend:** o Streamlit guarda o cookie da API no servidor dele, não no navegador. O ticket leva a sessão do navegador para o Streamlit, que o troca pelo cookie de sessão.
+- **Quem é o usuário:** pelo `github_id`. No primeiro acesso, se o **email verificado** do GitHub já tiver conta, o GitHub é vinculado a ela (papel e senha continuam); senão, é criado um `user` com uma senha aleatória (dá para definir uma depois em `PUT /users/{id}`). Conta do GitHub sem email verificado é recusada.
+- **Erros** (cancelou no GitHub, state inválido, GitHub fora do ar, email em uso por outra conta do GitHub): direto na API respondem JSON com `400`, `409`, `502` ou `503`; pelo frontend voltam para o Streamlit com `?login_error=<código>` e a mensagem aparece na tela de login.
 
 ### Papéis
 
@@ -99,6 +119,12 @@ Variáveis no `.env` e no Render:
 ```env
 SECRET_KEY=<gerar com: python -c "import secrets; print(secrets.token_hex(32))">
 INTERNAL_SECRET=<outra chave, gerada do mesmo jeito; igual nos dois serviços e no GitHub Actions>
+
+# Login com GitHub (OAuth App em github.com → Settings → Developer settings → OAuth Apps)
+GITHUB_CLIENT_ID=<Client ID>
+GITHUB_CLIENT_SECRET=<Client secret>
+GITHUB_REDIRECT_URI=https://sistema-de-wishlist.onrender.com/auth/github/callback  # igual ao callback do OAuth App
+FRONTEND_URL=https://<nome-do-frontend>.onrender.com
 ```
 
 Só no ambiente local:
@@ -113,9 +139,10 @@ COOKIE_SECURE=false   # o cookie Secure não é enviado em http
 
 | Arquivo | Conteúdo |
 |---|---|
-| `src/security.py` | Hash de senha, cookie de sessão, `get_current_user`, `require_admin`, `require_user` |
+| `src/security.py` | Hash de senha, cookie de sessão, ticket do login com GitHub, `get_current_user`, `require_admin`, `require_user` |
+| `src/github_oauth.py` | Cliente do OAuth do GitHub (`authorize_url`, `exchange_code`, `fetch_profile`) |
 | `src/signing.py` | Assinatura HMAC das requisições entre os serviços (`sign_headers`, `verify_signature`) |
-| `src/routers/auth.py` | `/auth/login`, `/auth/logout`, `/auth/logout-all`, `/auth/me` |
+| `src/routers/auth.py` | `/auth/login`, `/auth/logout`, `/auth/logout-all`, `/auth/me` e `/auth/github/*` |
 | `src/routers/*.py` | Cada rota declara quem pode acessá-la com `Depends(...)` |
 
 Para proteger uma rota nova:

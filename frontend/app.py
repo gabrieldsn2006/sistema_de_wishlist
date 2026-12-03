@@ -46,6 +46,47 @@ def logout_local(message: str | None = None):
     st.rerun()
 
 
+# ---------- Login com GitHub ----------
+# Fluxo: botão → API (/auth/github/login) → GitHub → API (/auth/github/callback) → de volta
+# aqui com ?ticket=... O ticket é trocado pelo cookie de sessão, que fica na sessão HTTP
+# deste usuário do Streamlit, como no login com senha.
+GITHUB_LOGIN_ERRORS = {
+    "not_configured": "O login com GitHub ainda não foi configurado na API.",
+    "cancelled": "Login com GitHub cancelado.",
+    "invalid_state": "Não foi possível confirmar o login com GitHub. Tente de novo.",
+    "github_unavailable": "O GitHub não respondeu como esperado. Tente de novo.",
+    "no_verified_email": "Sua conta do GitHub não tem email verificado.",
+    "email_conflict": "Este email já está vinculado a outra conta do GitHub.",
+}
+
+
+def finish_github_login():
+    ticket = st.query_params.get("ticket")
+    error = st.query_params.get("login_error")
+    if not ticket and not error:
+        return
+    st.query_params.clear()  # tira o ticket da barra de endereço
+    if error:
+        st.session_state.flash = GITHUB_LOGIN_ERRORS.get(error, "Não foi possível entrar com GitHub.")
+        return
+    response = call("POST", "/auth/github/ticket", json={"ticket": ticket})
+    if response.ok:
+        st.session_state.user = call("GET", "/auth/me").json()
+    else:
+        st.session_state.flash = error_message(response)
+
+
+def github_button():
+    # Link na mesma aba (o st.link_button abriria outra aba)
+    url = f"{API_URL}/auth/github/login?to=frontend"
+    st.markdown(
+        f'<a href="{url}" target="_self" style="display:inline-block; padding:0.45rem 1rem; '
+        'border:1px solid rgba(128,128,128,0.4); border-radius:0.5rem; text-decoration:none; '
+        'color:inherit;">Entrar com GitHub</a>',
+        unsafe_allow_html=True,
+    )
+
+
 # ---------- Telas sem login ----------
 def login_screen():
     st.title("🎮 Wishlist de Jogos")
@@ -64,8 +105,11 @@ def login_screen():
                     st.session_state.user = call("GET", "/auth/me").json()
                     st.rerun()
                 st.error(error_message(response))
+        st.caption("ou")
+        github_button()
 
     with tab_signup:
+        st.caption("Tem conta no GitHub? Use **Entrar com GitHub** na aba ao lado: a conta é criada no primeiro acesso.")
         with st.form("signup"):
             username = st.text_input("Nome")
             email = st.text_input("Email", key="signup_email")
@@ -263,6 +307,8 @@ def users_page():
 
 # ---------- Aplicação ----------
 def main():
+    if not st.session_state.get("user"):
+        finish_github_login()
     user = st.session_state.get("user")
     if not user:
         login_screen()

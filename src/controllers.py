@@ -1,3 +1,5 @@
+import secrets
+
 from sqlalchemy.orm import Session
 
 import models
@@ -23,6 +25,41 @@ def create_user(db: Session, data: schemas.UserCreate):
     values["password"] = hash_password(values["password"])
     user = models.User(**values)
     db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+class GitHubAccountConflict(Exception):
+    """O email do GitHub já pertence a um usuário vinculado a outra conta do GitHub."""
+
+
+def login_with_github(db: Session, profile: dict) -> models.User:
+    """Acha (ou cria) o usuário de um perfil do GitHub.
+
+    1. Conta do GitHub já vinculada → o mesmo usuário.
+    2. Já existe usuário com o email verificado no GitHub → vincula a conta a ele
+       (mantém o papel e a senha; dá para entrar dos dois jeitos).
+    3. Senão, cria um usuário novo com papel "user" e uma senha aleatória que ninguém
+       conhece (para entrar também com senha, basta definir uma em PUT /users/{id}).
+    """
+    user = db.query(models.User).filter(models.User.github_id == profile["id"]).first()
+    if user:
+        return user
+
+    user = get_user_by_email(db, profile["email"])
+    if user:
+        if user.github_id is not None:
+            raise GitHubAccountConflict()
+        user.github_id = profile["id"]
+    else:
+        user = models.User(
+            username=(profile.get("name") or profile["login"])[:100],
+            email=profile["email"],
+            password=hash_password(secrets.token_urlsafe(32)),
+            github_id=profile["id"],
+        )
+        db.add(user)
     db.commit()
     db.refresh(user)
     return user
